@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "construct.operator",
+  "name": "Operator",
+  "version": "0.1.0",
+  "author": "José Rui",
+  "license": "MIT",
+  "description": "A small 3D console of white glass with live machine state, for the Construct theme.",
+  "kinds": ["service"],
+  "entryPoints": { "service": "Operator.qml" }
+}
