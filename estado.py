@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Uma linha JSON a cada 2 s com o estado da máquina, para a consola do Operator. Só lê /proc e /sys."""
-import json, os, time, glob, subprocess, threading, socket
+import json, os, time, glob, subprocess, threading, socket, selectors, signal
 
 def cpu_tempos():
     with open("/proc/stat") as f: v=[int(x) for x in f.readline().split()[1:]]
@@ -58,17 +58,29 @@ def agentes():
 
 LIMITE = 65536          # bytes que se lêem, no máximo, de um comando
 def corre(cmd, prazo, limite=LIMITE):
-    """Corre um comando sem guardar mais do que `limite` bytes: (saída, código); o código é None se foi interrompido."""
-    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    relogio = threading.Timer(prazo, p.kill); relogio.start()
+    """Corre um comando até ao prazo, sem guardar mais do que `limite` bytes: (saída, código); o código é None se foi interrompido.
+
+    Lê aos bocados, com o prazo à vista, e no fim mata o grupo inteiro: um filho que fique com a saída aberta não prende nada."""
+    fim = time.monotonic() + prazo
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+    saida, acabou = b"", False
     try:
-        saida = p.stdout.read(limite)
-        cheio = len(saida) == limite
-        if cheio: p.kill()
-        codigo = p.wait()
-        return saida.decode("utf-8", "replace"), None if cheio or codigo < 0 else codigo
+        with selectors.DefaultSelector() as sel:
+            sel.register(p.stdout, selectors.EVENT_READ)
+            while len(saida) < limite:
+                resta = fim - time.monotonic()
+                if resta <= 0 or not sel.select(resta): break
+                bocado = os.read(p.stdout.fileno(), min(65536, limite - len(saida)))
+                if not bocado: acabou = True; break
+                saida += bocado
+        if acabou:
+            try: p.wait(max(0.05, fim - time.monotonic()))
+            except subprocess.TimeoutExpired: acabou = False
     finally:
-        relogio.cancel(); p.stdout.close()
+        try: os.killpg(p.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError): pass
+        p.stdout.close(); p.wait()
+    return saida.decode("utf-8", "replace"), p.returncode if acabou else None
 
 PROJECTOS = os.path.expanduser("~/Projects")
 MAX_VISTOS = 40         # pastas git de que se lê o último commit
