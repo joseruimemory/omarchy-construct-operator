@@ -82,7 +82,7 @@ Item {
   // sem leitor aberto, o play abre o cliamp com a pasta Música, num espaço escondido
   Process {
     id: abreLeitor
-    command: ["hyprctl", "eval", 'hl.exec_cmd("xdg-terminal-exec --app-id=construct.music cliamp --auto-play ' + root.home + '/Music", { workspace = "special:musica silent" })']
+    command: ["hyprctl", "eval", 'hl.exec_cmd("xdg-terminal-exec --app-id=construct.music sh -c \'exec cliamp --auto-play \\"$HOME/Music\\"\'", { workspace = "special:musica silent" })']
   }
   function toca() {
     if (leitor) { if (leitor.canTogglePlaying) leitor.togglePlaying() }
@@ -127,6 +127,7 @@ Item {
   }
 
   component Letra: Text {
+    textFormat: Text.PlainText
     color: root.tinta
     font.family: "Adwaita Sans"; font.pixelSize: 11
     font.features: ({ "tnum": 1 })

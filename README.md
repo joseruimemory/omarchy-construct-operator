@@ -13,7 +13,7 @@ When the background intro ends, the eight panels light up one by one.
 - **Clock:** the time and the date.
 - **System:** power, network, the AI agent at work and for how long, pending updates, disk and uptime.
 - **Dial:** three arcs for CPU (outer), memory (middle) and temperature (inner, from 20 to 100 °C).
-- **Projects:** the git repositories in `~/Projects`, with the time since the last commit. `uncommitted changes` appears in amber, and `<agent> at work` when an agent is running in that folder. The panel holds six lines.
+- **Projects:** the git repositories in `~/Projects`, with the time since the last commit. `uncommitted changes` appears in amber, and `<agent> at work` when an agent is running in that folder. The panel holds six lines, so it reads at most the 40 most recently touched repositories.
 - **Workspaces 1 to 5:** click to switch.
 - **Player, in three panels:** previous, play and next; the track, with a bar you can click to seek; and the volume, by click, drag or scroll.
 

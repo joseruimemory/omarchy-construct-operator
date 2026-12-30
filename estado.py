@@ -56,21 +56,56 @@ def agentes():
             _ultimo[a["nome"]] = agora
     return vivos
 
+LIMITE = 65536          # bytes que se lêem, no máximo, de um comando
+def corre(cmd, prazo, limite=LIMITE):
+    """Corre um comando sem guardar mais do que `limite` bytes: (saída, código); o código é None se foi interrompido."""
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    relogio = threading.Timer(prazo, p.kill); relogio.start()
+    try:
+        saida = p.stdout.read(limite)
+        cheio = len(saida) == limite
+        if cheio: p.kill()
+        codigo = p.wait()
+        return saida.decode("utf-8", "replace"), None if cheio or codigo < 0 else codigo
+    finally:
+        relogio.cancel(); p.stdout.close()
+
 PROJECTOS = os.path.expanduser("~/Projects")
+MAX_VISTOS = 40         # pastas git de que se lê o último commit
+MAX_LINHAS = 6          # as que cabem no painel, e as únicas que vão no relatório
+MAX_ENTRADAS = 2000     # entradas lidas em ~/Projects
+PRAZO = 10              # segundos, no total, para uma ronda pelos projectos
 def projectos(vivos):
-    """Os projectos git em ~/Projects: nome, último commit, alterações por gravar e agente na pasta."""
+    """Os projectos git mais recentes em ~/Projects: nome, último commit, alterações por gravar e agente na pasta."""
+    fim = time.monotonic() + PRAZO
+    pastas = []
+    try:
+        with os.scandir(PROJECTOS) as it:
+            for n, e in enumerate(it):
+                if n >= MAX_ENTRADAS: break
+                try: pastas.append((os.stat(e.path + "/.git").st_mtime, e.path))
+                except OSError: pass
+    except OSError: return []
     lista = []
-    for g in sorted(glob.glob(PROJECTOS + "/*/.git")):
-        d = os.path.dirname(g)
-        try:
-            ultimo = int(subprocess.run(["git", "-C", d, "log", "-1", "--format=%ct"], capture_output=True, text=True, timeout=5).stdout.strip() or 0)
-            sujo = bool(subprocess.run(["git", "-C", d, "status", "--porcelain"], capture_output=True, text=True, timeout=5).stdout.strip())
-        except Exception:
-            ultimo, sujo = 0, False
-        agente = next((a["nome"] for a in vivos if a["pasta"] == d or a["pasta"].startswith(d + "/")), None)
-        lista.append({"nome": os.path.basename(d), "ultimo": ultimo, "sujo": sujo, "agente": agente})
+    for _, d in sorted(pastas, reverse=True)[:MAX_VISTOS]:
+        resta = fim - time.monotonic()
+        if resta <= 0: break
+        try: ultimo = int(corre(["git", "-C", d, "log", "-1", "--format=%ct"], min(2, resta), 64)[0].strip() or 0)
+        except Exception: ultimo = 0
+        lista.append({"nome": os.path.basename(d)[:80], "pasta": d, "ultimo": ultimo, "sujo": False, "agente": None})
     lista.sort(key=lambda p: -p["ultimo"])
+    lista = lista[:MAX_LINHAS]
+    for p in lista:
+        resta = fim - time.monotonic()
+        if resta <= 0: break
+        try: p["sujo"] = bool(corre(["git", "-C", p["pasta"], "status", "--porcelain"], min(4, resta), 1)[0])   # um byte chega
+        except Exception: pass
+    poe_agentes(lista, vivos)
     return lista
+
+def poe_agentes(lista, vivos):
+    for p in lista:
+        p["agente"] = next((a["nome"] for a in vivos if a["pasta"] == p["pasta"] or a["pasta"].startswith(p["pasta"] + "/")), None)
 
 _actualizacoes = None
 def contar_actualizacoes():
@@ -78,17 +113,17 @@ def contar_actualizacoes():
     global _actualizacoes
     while True:
         try:
-            r = subprocess.run(["checkupdates"], capture_output=True, text=True, timeout=120)
-            if r.returncode in (0, 2): _actualizacoes = len([l for l in r.stdout.splitlines() if l.strip()])
+            saida, codigo = corre(["checkupdates"], 120, 1 << 20)
+            if codigo in (0, 2): _actualizacoes = len([l for l in saida.splitlines() if l.strip()])
         except Exception: pass
         time.sleep(1800)
 threading.Thread(target=contar_actualizacoes, daemon=True).start()
 
 def rede():
     try:
-        r=subprocess.run(["nmcli","-t","-f","ACTIVE,SSID","dev","wifi"],capture_output=True,text=True,timeout=5).stdout
+        r=corre(["nmcli","-t","-f","ACTIVE,SSID","dev","wifi"],5)[0]
         for l in r.splitlines():
-            if l.startswith("yes:"): return l[4:]
+            if l.startswith("yes:"): return l[4:][:80]
     except Exception: pass
     return None
 
@@ -100,7 +135,7 @@ while True:
     vivos=agentes()
     if n%15==1: proj=projectos(vivos)
     else:
-        for p in proj: p["agente"]=next((a["nome"] for a in vivos if a["pasta"].startswith(PROJECTOS+"/"+p["nome"])), None)
+        poe_agentes(proj, vivos)
     ocupados=[a["nome"] for a in vivos if a["ocupado"]]
     nome=ocupados[0] if ocupados else None
     usada,total=memoria(); d=os.statvfs("/")
@@ -112,6 +147,6 @@ while True:
         "bateria":le("/sys/class/power_supply/BAT0/capacity",int),
         "rede":ssid, "agente":bool(ocupados), "agenteNome":nome,
         "agenteMin": round((time.time()-_desde.get(nome,time.time()))/60) if nome else None,
-        "actualizacoes":_actualizacoes, "projectos":proj,
+        "actualizacoes":_actualizacoes, "projectos":[{k:v for k,v in p.items() if k!="pasta"} for p in proj],
         "agora":int(time.time()), "nome":socket.gethostname(), "ligado":le("/proc/uptime",lambda s:int(float(s.split()[0])))
     }), flush=True)
